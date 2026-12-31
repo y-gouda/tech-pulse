@@ -1,6 +1,6 @@
 # Dependabot 設定 (2026-10 追加)
 # 週次で npm 依存性 (workspaces: worker / web) の更新を提案する。
-# CI が無いため、PR を merge したら手元で型チェック・ビルド後に deploy すること (CLAUDE.md 参照)。
+# CI (.github/workflows/ci.yml) が型チェック・テスト・ビルドを行う。deploy は merge 後に手動で行うこと (CLAUDE.md 参照)。
 version: 2
 updates:
   - package-ecosystem: npm

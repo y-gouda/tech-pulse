@@ -59,6 +59,10 @@ npm run build:web         # フロントエンドビルド
 npx tsc -p packages/worker/tsconfig.json --noEmit
 npx tsc -p packages/web/tsconfig.json --noEmit
 
+# テスト (Worker。ローカルのインメモリ D1/KV を使用し、本番には接続しない)
+npm test
+# PR と main への push では GitHub Actions (.github/workflows/ci.yml) が型チェック・テスト・ビルドを実行
+
 # デプロイ
 npm run deploy:worker                                                          # Worker
 npm run build:web && npx wrangler pages deploy packages/web/dist --project-name=rss-reader --commit-dirty=true --commit-message="deploy"  # Pages
@@ -83,6 +87,7 @@ npm run build:web && npx wrangler pages deploy packages/web/dist --project-name=
 - FTS5検索クエリはダブルクォートでエスケープ（FTSインジェクション防止）
 - `limit` パラメータは最大100に制限（DoS防止）
 - KVベースのIPレート制限（60req/分）。IPは `CF-Connecting-IP` のみ使用（`X-Forwarded-For` は偽装可能なため不使用）
+- レート制限とKVキャッシュはKV障害時（日次枠の超過を含む）にフェイルオープンする。KVのエラーでAPI全体を止めないこと
 - 手動Cron API の `X-Cron-Secret` は定数時間比較（`crypto.subtle.timingSafeEqual`）
 - 依存パッケージは Dependabot（`.github/dependabot.yml` + security updates）で週次監視
 - RSS取得に10秒タイムアウト + 5MBサイズ制限

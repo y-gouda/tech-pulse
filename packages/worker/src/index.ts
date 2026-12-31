@@ -26,26 +26,39 @@ app.use('*', cors({
   allowHeaders: ['Content-Type'],
 }));
 
-// Rate limiting middleware (KV-backed, per IP, 60 req/min)
+// KV-backed, per IP, 60 req/min
 // Probabilistic write: ~1/10 chance per request to minimize KV writes (1,000/day free tier)
-app.use('/api/*', async (c, next) => {
-  // X-Forwarded-For is client-controlled (rate limit bypass); Cloudflare always sets CF-Connecting-IP
-  const ip = c.req.header('CF-Connecting-IP') ?? 'unknown';
+async function isRateLimited(kv: KVNamespace, ip: string): Promise<boolean> {
   const key = `ratelimit:${ip}`;
   const now = Math.floor(Date.now() / 60_000); // current minute
-  const stored = await c.env.CACHE.get(key);
+  const stored = await kv.get(key);
   const data = stored ? JSON.parse(stored) as { minute: number; count: number } : null;
 
   if (data && data.minute === now) {
-    if (data.count >= 60) {
-      return c.json({ ok: false, error: 'Rate limit exceeded' }, 429);
-    }
+    if (data.count >= 60) return true;
     // Write with ~1/10 probability, incrementing by 10 to approximate real count
     if (Math.random() < 0.1) {
-      await c.env.CACHE.put(key, JSON.stringify({ minute: now, count: data.count + 10 }), { expirationTtl: 120 });
+      await kv.put(key, JSON.stringify({ minute: now, count: data.count + 10 }), { expirationTtl: 120 });
     }
   } else {
-    await c.env.CACHE.put(key, JSON.stringify({ minute: now, count: 1 }), { expirationTtl: 120 });
+    await kv.put(key, JSON.stringify({ minute: now, count: 1 }), { expirationTtl: 120 });
+  }
+  return false;
+}
+
+// Rate limiting middleware. Fails open: KV throws once its daily free tier quota
+// is used up, and that must not take the whole API down until the quota resets.
+app.use('/api/*', async (c, next) => {
+  // X-Forwarded-For is client-controlled (rate limit bypass); Cloudflare always sets CF-Connecting-IP
+  const ip = c.req.header('CF-Connecting-IP') ?? 'unknown';
+  let limited = false;
+  try {
+    limited = await isRateLimited(c.env.CACHE, ip);
+  } catch (err) {
+    console.error('Rate limit check skipped (KV error):', err);
+  }
+  if (limited) {
+    return c.json({ ok: false, error: 'Rate limit exceeded' }, 429);
   }
 
   await next();
