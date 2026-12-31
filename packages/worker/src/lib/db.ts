@@ -165,6 +165,32 @@ export async function getFeeds(
   return result.results;
 }
 
+// Returns the subset of the given URLs that already exist in articles.
+// Reads use the UNIQUE index on articles.url, so this costs reads, not writes.
+export async function getExistingArticleUrls(
+  db: D1Database,
+  urls: string[]
+): Promise<Set<string>> {
+  const unique = [...new Set(urls)];
+  const existing = new Set<string>();
+  // D1 allows at most 100 bound parameters per query
+  const CHUNK_SIZE = 100;
+
+  for (let i = 0; i < unique.length; i += CHUNK_SIZE) {
+    const chunk = unique.slice(i, i + CHUNK_SIZE);
+    const placeholders = chunk.map(() => '?').join(',');
+    const { results } = await db
+      .prepare(`SELECT url FROM articles WHERE url IN (${placeholders})`)
+      .bind(...chunk)
+      .all<{ url: string }>();
+    for (const row of results ?? []) {
+      existing.add(row.url);
+    }
+  }
+
+  return existing;
+}
+
 export async function updateFeedLastFetched(
   db: D1Database,
   feedId: number
