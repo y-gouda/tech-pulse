@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Type check (worker)
+        run: |
+          npx tsc -p packages/worker/tsconfig.json --noEmit
+          npx tsc -p packages/worker/test/tsconfig.json
+      - name: Test
+        run: npm test
+      - name: Build web (includes type check)
+        run: npm run build:web
+      - name: Bundle worker
+        run: npx wrangler deploy --dry-run
