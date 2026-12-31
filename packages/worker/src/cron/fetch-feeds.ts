@@ -1,5 +1,5 @@
 import type { Env } from '../index';
-import { getFeeds, updateFeedLastFetched, deleteOldArticles } from '../lib/db';
+import { getFeeds, updateFeedLastFetched, deleteOldArticles, getExistingArticleUrls } from '../lib/db';
 import { parseRssFeed } from '../lib/rss-parser';
 import { invalidateCacheByPrefix } from '../lib/cache';
 import { extractKeywords } from '../lib/keywords';
@@ -51,8 +51,21 @@ export async function handleFetchFeeds(env: Env): Promise<void> {
         }
         const parsedArticles = parseRssFeed(xml);
 
+        // Skip articles that are already stored. A feed returns its latest items on
+        // every fetch, and D1 analytics show INSERT OR IGNORE on those duplicates
+        // still adding to rows_written, so only insert URLs we have not seen.
+        const seenUrls = await getExistingArticleUrls(
+          env.DB,
+          parsedArticles.map((article) => article.url)
+        );
+        const newArticles = parsedArticles.filter((article) => {
+          if (seenUrls.has(article.url)) return false;
+          seenUrls.add(article.url);
+          return true;
+        });
+
         // Batch insert articles using D1 batch API for efficiency
-        const stmts = parsedArticles.map((article) =>
+        const stmts = newArticles.map((article) =>
           env.DB.prepare(
             `INSERT OR IGNORE INTO articles (feed_id, title, url, summary, author, published_at, category, thumbnail_url)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
@@ -74,14 +87,14 @@ export async function handleFetchFeeds(env: Env): Promise<void> {
 
         await updateFeedLastFetched(env.DB, feed.id);
 
-        return { feedName: feed.name, articleCount: stmts.length };
+        return { feedName: feed.name, articleCount: stmts.length, fetchedCount: parsedArticles.length };
       })
     );
 
     for (const result of results) {
       if (result.status === 'fulfilled') {
         successCount++;
-        console.log(`OK: ${result.value.feedName} - ${result.value.articleCount} articles`);
+        console.log(`OK: ${result.value.feedName} - ${result.value.articleCount} new of ${result.value.fetchedCount} articles`);
       } else {
         failCount++;
         console.error(`FAIL: ${result.reason}`);
